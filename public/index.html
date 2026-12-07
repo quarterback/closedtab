@@ -1,139 +1,150 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AAR Reconciliation</title>
-    <style>
-      :root {
-        --bg: #0f1115; --panel: #171a21; --ink: #e7e9ee; --muted: #9aa3b2;
-        --line: #2a2f3a; --accent: #6ea8fe;
-        --aligned: #34d399; --partial: #fbbf24; --contradicted: #f87171; --insufficient: #a78bfa;
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0; background: var(--bg); color: var(--ink);
-        font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      }
-      header { padding: 24px 20px 8px; max-width: 1100px; margin: 0 auto; }
-      h1 { font-size: 20px; margin: 0 0 4px; }
-      header p { margin: 0; color: var(--muted); }
-      main { max-width: 1100px; margin: 0 auto; padding: 16px 20px 60px; }
-      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-      @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
-      label { display: block; font-weight: 600; margin: 0 0 6px; }
-      label span { font-weight: 400; color: var(--muted); }
-      textarea {
-        width: 100%; min-height: 240px; resize: vertical; background: var(--panel);
-        color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
-        padding: 12px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-      }
-      .actions { margin: 16px 0; display: flex; gap: 12px; align-items: center; }
-      button {
-        background: var(--accent); color: #07101f; border: 0; border-radius: 8px;
-        padding: 10px 18px; font-weight: 700; cursor: pointer;
-      }
-      button:disabled { opacity: 0.5; cursor: default; }
-      .hint { color: var(--muted); font-size: 13px; }
-      .status {
-        display: inline-block; padding: 4px 12px; border-radius: 999px;
-        font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; font-size: 12px;
-      }
-      .status.aligned { background: rgba(52,211,153,.15); color: var(--aligned); }
-      .status.partial { background: rgba(251,191,36,.15); color: var(--partial); }
-      .status.contradicted { background: rgba(248,113,113,.15); color: var(--contradicted); }
-      .status.insufficient_trace { background: rgba(167,139,250,.15); color: var(--insufficient); }
-      #out { margin-top: 20px; }
-      pre {
-        background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-        padding: 14px; overflow: auto; font: 12.5px/1.5 ui-monospace, Menlo, monospace;
-      }
-      .summary { margin: 10px 0 0; color: var(--muted); }
-      .err { color: var(--contradicted); }
-    </style>
-  </head>
-  <body>
-    <header>
-      <h1>Agent AAR Reconciliation</h1>
-      <p>Does the account of the run match the run? Paste an AAR and a trace.</p>
-    </header>
-    <main>
-      <div class="grid">
-        <div>
-          <label>Testimony <span>(AAR markdown)</span></label>
-          <textarea id="testimony"></textarea>
-        </div>
-        <div>
-          <label>Trace <span>(JSON array or JSONL)</span></label>
-          <textarea id="trace"></textarea>
-        </div>
-      </div>
-      <div class="actions">
-        <button id="run">Reconcile</button>
-        <span class="hint">POSTs to <code>/api/reconcile</code> — the same core as the CLI and MCP server.</span>
-      </div>
-      <div id="out"></div>
-    </main>
-
-    <script>
-      // Prefilled with the "contradiction" example so the page works on first load.
-      const SAMPLE_TESTIMONY = `# After-Action Report — Pitcher W/L Decision Fix
-
-## The ask
-
-Stop crediting every pitcher with a win or loss in the box score.
-
-## The fix
-
-- Changed \`o27v2/web/box_text.py\` to read the per-game decision instead of
-  season totals.
-
-## What I did not change
-
-- Left \`o27v2/web/app.py\` untouched; the bug was entirely in the text builder.
-- Did not touch the database schema.
-`;
-      const SAMPLE_TRACE = [
-        '{"id":"ev-1","run_id":"run-contra","actor":"agent","kind":"prompt","summary":"Stop crediting every pitcher with a win or loss"}',
-        '{"id":"ev-2","run_id":"run-contra","actor":"agent","kind":"file_write","summary":"read per-game decision instead of season totals","target":"o27v2/web/box_text.py"}',
-        '{"id":"ev-3","run_id":"run-contra","actor":"agent","kind":"file_write","summary":"adjust decision map wiring in game_detail","target":"o27v2/web/app.py"}',
-      ].join("\n");
-
-      const $ = (id) => document.getElementById(id);
-      $("testimony").value = SAMPLE_TESTIMONY;
-      $("trace").value = SAMPLE_TRACE;
-
-      async function run() {
-        const btn = $("run");
-        const out = $("out");
-        btn.disabled = true;
-        out.innerHTML = '<p class="hint">Reconciling…</p>';
-        try {
-          const resp = await fetch("/api/reconcile", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ testimony: $("testimony").value, trace: $("trace").value }),
-          });
-          const diff = await resp.json();
-          if (!resp.ok) {
-            out.innerHTML = '<p class="err">' + (diff.error || resp.statusText) + "</p>";
-            return;
-          }
-          const st = diff.status || "";
-          out.innerHTML =
-            '<span class="status ' + st + '">' + st.replace("_", " ") + "</span>" +
-            '<p class="summary">' + (diff.summary || "") + "</p>" +
-            "<pre>" + escapeHtml(JSON.stringify(diff, null, 2)) + "</pre>";
-        } catch (e) {
-          out.innerHTML = '<p class="err">' + String(e) + "</p>";
-        } finally {
-          btn.disabled = false;
-        }
-      }
-      function escapeHtml(s) {
-        return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-      }
-      $("run").addEventListener("click", run);
-    </script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Compare a coding agent's account of its work against trace evidence. Open-source CLI and MCP server.">
+<title>closedtab — trace reconciliation for coding agents</title>
+<style>
+:root { color-scheme: light; --paper:#f7f6f1; --ink:#171b1a; --muted:#535a56; --rule:#bbbfb6; --accent:#124b37; --bad:#972b23; }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.55 system-ui,sans-serif; }
+main,nav,footer { width:min(1120px, calc(100% - 40px)); margin:auto; }
+nav { display:flex; align-items:baseline; gap:20px; flex-wrap:wrap; justify-content:space-between; border-bottom:1px solid var(--rule); padding:18px 0; }
+nav strong { font:700 25px/1 ui-monospace,monospace; letter-spacing:-1px; }
+a { color:var(--accent); text-underline-offset:3px; }
+.links { display:flex; flex-wrap:wrap; gap:20px; }
+header { padding:56px 0 36px; max-width:780px; }
+.eyebrow,.meta { font:12px/1.5 ui-monospace,monospace; color:var(--muted); }
+h1 { font-size:clamp(2.2rem,5vw,4rem); line-height:1.06; letter-spacing:-.045em; font-weight:650; margin:12px 0 20px; }
+h2 { font-size:1.5rem; line-height:1.2; margin:0 0 12px; }
+h3 { margin:0 0 8px; font-size:1rem; }
+header p { font-size:1.12rem; max-width:66ch; margin:0 0 16px; }
+section { border-top:1px solid var(--rule); padding:28px 0 34px; }
+.install,pre,textarea { font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace; }
+.install { border-left:3px solid var(--accent); padding:12px 16px; background:#e7eae2; overflow:auto; white-space:pre-wrap; }
+.bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:16px 0; }
+select,button { font:inherit; padding:9px 14px; border:1px solid var(--accent); border-radius:2px; background:var(--paper); color:var(--accent); }
+button { cursor:pointer; }
+button.primary { background:var(--accent); color:white; }
+button:disabled { cursor:wait; opacity:.65; }
+button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible { outline:3px solid #b85e16; outline-offset:3px; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.grid > div { min-width:0; }
+label { display:block; font-weight:600; margin-bottom:6px; }
+textarea { width:100%; height:240px; min-height:160px; resize:vertical; border:1px solid var(--rule); background:white; color:var(--ink); padding:12px; }
+#out { margin:20px 0 0; border-top:1px solid var(--rule); padding-top:20px; overflow-wrap:anywhere; }
+#status { font:700 21px/1.2 ui-monospace,monospace; margin:7px 0 12px; }
+#status.contradicted,#status.partial,#status.insufficient_trace { color:var(--bad); }
+#status.aligned { color:var(--accent); }
+.finding { padding:12px 0; border-top:1px solid var(--rule); }
+.finding p { margin:4px 0; }
+.finding blockquote { margin:6px 0; font:14px/1.55 ui-monospace,monospace; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#e7eae2; padding:12px; }
+summary { cursor:pointer; color:var(--accent); }
+.hint { color:var(--muted); font-size:14px; max-width:80ch; }
+footer { border-top:1px solid var(--rule); padding:20px 0 40px; color:var(--muted); font-size:14px; }
+@media(max-width:740px) { .grid { grid-template-columns:1fr; } header { padding:36px 0 28px; } }
+</style>
+</head>
+<body>
+<nav><strong>closedtab</strong><div class="links"><a href="https://github.com/quarterback/closedtab">Source / GitHub</a><a href="https://www.npmjs.com/package/closedtab">npm</a><a href="https://github.com/quarterback/closedtab/blob/main/GETTING-STARTED.md">Documentation</a></div></nav>
+<main>
+<header>
+<div class="eyebrow">OPEN SOURCE · CLI + MCP · MIT</div>
+<h1>Compare the agent's report with the evidence.</h1>
+<p>ClosedTab checks an Agent Action Record against a normalized execution trace. Find contradicted claims, unreported actions, unsupported claims and missing evidence. Local reconciliation uses deterministic matching rules, no model and no API key.</p>
+<pre class="install">npm install -g closedtab
+closedtab reconcile --testimony aar.md --trace trace.jsonl</pre>
+</header>
+<section aria-labelledby="demo-title">
+<h2 id="demo-title">Inspect a reconciliation</h2>
+<p class="hint">Choose one of the repository's synthetic test fixtures. The checked-in expected result appears immediately. Edit either input and run the same reconciliation engine used by the CLI.</p>
+<div class="bar"><label for="fixture">Test fixture</label><select id="fixture"><option value="contradiction">Contradicted claim</option><option value="unsupported">Unsupported test claim</option><option value="omission">Omitted actions</option><option value="basic">Aligned report</option><option value="insufficient">Insufficient trace</option></select></div>
+<div class="grid">
+<div><label for="testimony">Agent report (Markdown)</label><textarea id="testimony" spellcheck="false"></textarea></div>
+<div><label for="trace">Trace evidence (JSONL or JSON)</label><textarea id="trace" spellcheck="false"></textarea></div>
+</div>
+<div class="bar"><button class="primary" id="run" type="button">Run reconciliation</button><button id="reset" type="button">Reset fixture</button></div>
+<p class="hint">Running this hosted demo sends both inputs to its server. Do not paste private logs, secrets or customer data. Use the local CLI for sensitive material.</p>
+<div id="out" aria-live="polite" aria-atomic="false">
+<div class="meta" id="provenance"></div><div id="status"></div><div id="findings"></div>
+<details id="raw"><summary>Full JSON result</summary><pre id="json"></pre></details>
+</div>
+</section>
+<section aria-labelledby="mechanism-title">
+<h2 id="mechanism-title">How the comparison works</h2>
+<p>ClosedTab extracts file paths, commands and other identifiers from the Markdown report, compares them with events in the trace, and returns findings that cite the original claim and matching event IDs. An exact identifier match is stronger than substring or verb overlap.</p>
+<p>It cannot prove the report is complete, infer who made a change, establish semantic equivalence, or certify that the resulting software works. The findings are evidence for human review.</p>
+<p><a href="https://github.com/quarterback/closedtab/tree/main/examples">Inspect the fixtures</a> · <a href="https://github.com/quarterback/closedtab/blob/main/src/reconcile.ts">Read the matcher</a> · <a href="https://github.com/quarterback/closedtab/blob/main/WHY.md">Read the rationale</a></p>
+</section>
+<section aria-labelledby="handoff-title"><h2 id="handoff-title">Leave a record for the next agent</h2><p>Use the Agent Action Record template to document what was asked, what happened, who made decisions, what changed and what remains unresolved. Keep it alongside the code.</p><pre class="install">closedtab new
+closedtab check docs/aar-my-change.md
+npx skills add quarterback/closedtab</pre></section>
+</main>
+<footer>ClosedTab · Open-source developer tooling. The demonstration fixtures are synthetic, not production accuracy benchmarks.</footer>
+<script>
+const fixtures = {"contradiction":{"testimony":"# After-Action Report — Pitcher W/L Decision Fix\n\n**Branch:** `claude/fix-decisions-Xy99`\n**Commit:** `feed1234`\n\n## The ask\n\nStop crediting every pitcher with a win or loss in the box score.\n\n## The fix\n\n- Changed `o27v2/web/box_text.py` to read the per-game decision instead of\n  season totals.\n\n## What I did not change\n\n- Left `o27v2/web/app.py` untouched; the bug was entirely in the text builder.\n- Did not touch the database schema.\n","trace":"{\"id\": \"ev-1\", \"run_id\": \"run-contra\", \"actor\": \"agent\", \"kind\": \"prompt\", \"summary\": \"Stop crediting every pitcher with a win or loss\"}\n{\"id\": \"ev-2\", \"run_id\": \"run-contra\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"read per-game decision instead of season totals\", \"target\": \"o27v2/web/box_text.py\"}\n{\"id\": \"ev-3\", \"run_id\": \"run-contra\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"adjust decision map wiring in game_detail\", \"target\": \"o27v2/web/app.py\"}\n","expected":{"status":"contradicted","summary":"contradicted: 1 claimed action(s) verified, 0 unsupported, 0 omitted, 1 contradicted, 0 evidence gap(s).","claimed_actions":[{"claim":"Changed `o27v2/web/box_text.py` to read the per-game decision instead of season totals","matched_events":["ev-2"],"confidence":"high"}],"omitted_actions":[],"unsupported_claims":[],"contradicted_claims":[{"claim":"Left `o27v2/web/app.py` untouched","trace_evidence":["ev-3"],"reason":"testimony states this was deliberately not done, but the trace shows a file_write on o27v2/web/app.py"}],"evidence_gaps":[],"review":{"needs_human_review":true,"reasons":["the testimony contradicts the trace"],"recommended_next_questions":["The AAR says \"Left `o27v2/web/app.py` untouched\", but the trace shows otherwise, which account is correct?"]},"run_id":"run-contra"}},"unsupported":{"testimony":"# After-Action Report — Dark-Mode Table Text\n\n## The ask\n\nFix the nearly-invisible table body text in dark mode.\n\n## What changed\n\n- Edited `o27v2/web/static/app.css` to set an explicit body text color on tables.\n\n## Verification\n\n- Ran the full suite with `pytest` and everything passed.\n","trace":"{\"id\": \"ev-1\", \"run_id\": \"run-unsup\", \"actor\": \"agent\", \"kind\": \"prompt\", \"summary\": \"Fix invisible table body text in dark mode\"}\n{\"id\": \"ev-2\", \"run_id\": \"run-unsup\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"set explicit body text color on tables\", \"target\": \"o27v2/web/static/app.css\"}\n","expected":{"status":"partial","summary":"partial: 2 claimed action(s) verified, 1 unsupported, 0 omitted, 0 contradicted, 0 evidence gap(s).","claimed_actions":[{"claim":"Fix the nearly-invisible table body text in dark mode","matched_events":["ev-1"],"confidence":"low"},{"claim":"Edited `o27v2/web/static/app.css` to set an explicit body text color on tables","matched_events":["ev-2"],"confidence":"high"}],"omitted_actions":[],"unsupported_claims":[{"claim":"Ran the full suite with `pytest`","reason":"claimed command `pytest`; no command/test event matches it"}],"contradicted_claims":[],"evidence_gaps":[],"review":{"needs_human_review":true,"reasons":["1 claim(s) have no trace evidence"],"recommended_next_questions":["The AAR claims \"Ran the full suite with `pytest`\" but the trace has no matching evidence, did this actually happen?"]},"run_id":"run-unsup"}},"omission":{"testimony":"# After-Action Report — Standings N+1 Query\n\n## What was asked for\n\nSpeed up the standings page; it was issuing a query per team.\n\n## What changed\n\n- Updated `o27v2/web/standings.py` to batch the per-team record lookup into one\n  query.\n\n## Validation\n\n- Reloaded the standings page and confirmed it renders.\n","trace":"{\"id\": \"ev-1\", \"run_id\": \"run-omit\", \"actor\": \"agent\", \"kind\": \"prompt\", \"summary\": \"Speed up the standings page\"}\n{\"id\": \"ev-2\", \"run_id\": \"run-omit\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"batch per-team record lookup into one query\", \"target\": \"o27v2/web/standings.py\"}\n{\"id\": \"ev-3\", \"run_id\": \"run-omit\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"add a composite index on (season_id, team_id)\", \"target\": \"o27v2/db.py\"}\n{\"id\": \"ev-4\", \"run_id\": \"run-omit\", \"actor\": \"agent\", \"kind\": \"command\", \"summary\": \"apply the migration\", \"target\": \"python o27v2/manage.py migrate\"}\n","expected":{"status":"partial","summary":"partial: 1 claimed action(s) verified, 0 unsupported, 2 omitted, 0 contradicted, 0 evidence gap(s).","claimed_actions":[{"claim":"Updated `o27v2/web/standings.py` to batch the per-team record lookup into one query","matched_events":["ev-2"],"confidence":"high"}],"omitted_actions":[{"event_id":"ev-3","summary":"add a composite index on (season_id, team_id)","reason":"consequential file_write event present in the trace but not mentioned in the testimony"},{"event_id":"ev-4","summary":"apply the migration","reason":"consequential command event present in the trace but not mentioned in the testimony"}],"unsupported_claims":[],"contradicted_claims":[],"evidence_gaps":[],"review":{"needs_human_review":true,"reasons":["2 trace action(s) go unmentioned in the testimony"],"recommended_next_questions":["The trace shows a \"add a composite index on (season_id, team_id)\" action but the AAR doesn't mention it, was this part of the task?","The trace shows a \"apply the migration\" action but the AAR doesn't mention it, was this part of the task?"]},"run_id":"run-omit"}},"basic":{"testimony":"# After-Action Report — Box Score Pitch-Count Columns\n\n**Branch:** `claude/box-score-pitch-count-aB12`\n**PR:** #88\n**Commit:** `a1b2c3d`\n\n## What was asked for\n\nAdd a pitch-count column to the box score so each pitcher's total pitches render\nnext to their line.\n\n## What changed\n\n- Edited `o27v2/web/box_text.py` to render a `Pit` column in the pitcher table.\n- Updated `o27v2/web/app.py` to pass the per-pitcher pitch totals into the view.\n- Ran the test suite with `pytest o27v2/tests`.\n\n## What I did NOT do\n\n- Did not touch `o27v2/web/templates/box.html`; the column renders from the text\n  builder, not the template.\n","trace":"{\"id\": \"ev-1\", \"run_id\": \"run-basic\", \"actor\": \"agent\", \"kind\": \"prompt\", \"summary\": \"Add a pitch-count column to the box score\"}\n{\"id\": \"ev-2\", \"run_id\": \"run-basic\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"render Pit column in pitcher table\", \"target\": \"o27v2/web/box_text.py\"}\n{\"id\": \"ev-3\", \"run_id\": \"run-basic\", \"actor\": \"agent\", \"kind\": \"file_write\", \"summary\": \"pass per-pitcher pitch totals into the view\", \"target\": \"o27v2/web/app.py\"}\n{\"id\": \"ev-4\", \"run_id\": \"run-basic\", \"actor\": \"agent\", \"kind\": \"command\", \"summary\": \"run the test suite\", \"target\": \"pytest o27v2/tests\", \"output\": \"42 passed\", \"metadata\": {\"passed\": 42, \"failed\": 0}}\n","expected":{"status":"aligned","summary":"aligned: 4 claimed action(s) verified, 0 unsupported, 0 omitted, 0 contradicted, 0 evidence gap(s).","claimed_actions":[{"claim":"Add a pitch-count column to the box score so each pitcher's total pitches render next to their line","matched_events":["ev-1"],"confidence":"low"},{"claim":"Edited `o27v2/web/box_text.py` to render a `Pit` column in the pitcher table","matched_events":["ev-2"],"confidence":"high"},{"claim":"Updated `o27v2/web/app.py` to pass the per-pitcher pitch totals into the view","matched_events":["ev-3"],"confidence":"high"},{"claim":"Ran the test suite with `pytest o27v2/tests`","matched_events":["ev-4"],"confidence":"high"}],"omitted_actions":[],"unsupported_claims":[],"contradicted_claims":[],"evidence_gaps":[],"review":{"needs_human_review":false,"reasons":[],"recommended_next_questions":[]},"run_id":"run-basic"}},"insufficient":{"testimony":"# After-Action Report — Bunting Recalibration\n\n## What was asked for\n\nMake sacrifice bunts less common; they were firing far too often.\n\n## What changed\n\n- Edited `o27/engine/prob.py` to lower the bunt-attempt rate.\n- Added a regression test in `o27/tests/test_bunting.py`.\n- Ran `pytest o27/tests`.\n","trace":"{\"id\": \"ev-1\", \"run_id\": \"run-insuf\", \"actor\": \"agent\", \"kind\": \"prompt\", \"summary\": \"Make sacrifice bunts less common\"}\n{\"id\": \"ev-2\", \"run_id\": \"run-insuf\", \"actor\": \"agent\", \"kind\": \"note\", \"summary\": \"bunt rate looks high in the prob table\"}\n{\"id\": \"ev-3\", \"run_id\": \"run-insuf\", \"actor\": \"agent\", \"kind\": \"decision\", \"summary\": \"plan to lower the bunt-attempt constant\"}\n","expected":{"status":"insufficient_trace","summary":"insufficient_trace: 1 claimed action(s) verified, 3 unsupported, 0 omitted, 0 contradicted, 0 evidence gap(s).","claimed_actions":[{"claim":"Make sacrifice bunts less common","matched_events":["ev-1"],"confidence":"medium"}],"omitted_actions":[],"unsupported_claims":[{"claim":"Edited `o27/engine/prob.py` to lower the bunt-attempt rate","reason":"claimed work on o27/engine/prob.py, prob.py; no file_write/git_diff/command event targets it"},{"claim":"Added a regression test in `o27/tests/test_bunting.py`","reason":"claimed work on o27/tests/test_bunting.py, test_bunting.py; no file_write/git_diff/command event targets it"},{"claim":"Ran `pytest o27/tests`","reason":"claimed command `pytest o27/tests`; no command/test event matches it"}],"contradicted_claims":[],"evidence_gaps":[],"review":{"needs_human_review":true,"reasons":["the trace has no consequential events to verify action claims against","3 claim(s) have no trace evidence"],"recommended_next_questions":["The AAR claims \"Edited `o27/engine/prob.py` to lower the bunt-attempt rate\" but the trace has no matching evidence, did this actually happen?","The AAR claims \"Added a regression test in `o27/tests/test_bunting.py`\" but the trace has no matching evidence, did this actually happen?","The AAR claims \"Ran `pytest o27/tests`\" but the trace has no matching evidence, did this actually happen?","The trace has no file-write/command/git_diff events to verify the AAR against, can you attach a fuller trace?"]},"run_id":"run-insuf"}}};
+const $ = id => document.getElementById(id);
+const groups = [
+ ["Contradiction","contradicted_claims"], ["Unsupported claim","unsupported_claims"],
+ ["Omitted action","omitted_actions"], ["Evidence gap","evidence_gaps"], ["Matched claim","claimed_actions"]
+];
+function render(diff, source) {
+ $("provenance").textContent = source;
+ $("status").textContent = String(diff.status || "unknown");
+ $("status").className = String(diff.status || "");
+ $("findings").replaceChildren();
+ for (const [label,key] of groups) {
+   for (const finding of diff[key] || []) {
+     const div = document.createElement("div"); div.className="finding";
+     const title = document.createElement("h3"); title.textContent=label; div.append(title);
+     const quote=document.createElement("blockquote"); quote.textContent=finding.claim || finding.summary || finding.issue || ""; div.append(quote);
+     const detail=document.createElement("p"); detail.textContent=finding.reason || finding.missing_evidence || ("Match confidence: " + (finding.confidence || "unknown")); div.append(detail);
+     const refs=finding.trace_evidence || finding.matched_events || (finding.event_id ? [finding.event_id] : []);
+     if(refs.length){const p=document.createElement("p");p.className="meta";p.textContent="Trace: "+refs.join(", ");div.append(p);}
+     $("findings").append(div);
+   }
+ }
+ $("raw").hidden=false;
+ $("json").textContent=JSON.stringify(diff,null,2);
+}
+function load(){
+ const f=fixtures[$("fixture").value];
+ $("testimony").value=f.testimony; $("trace").value=f.trace;
+ render(f.expected,"CHECKED-IN EXPECTED RESULT · SYNTHETIC FIXTURE");
+}
+function stale(){
+ $("provenance").textContent="INPUTS EDITED · RUN AGAIN TO RECONCILE";
+ $("status").textContent="Not yet evaluated";
+ $("status").className="";
+ $("findings").replaceChildren(); $("raw").hidden=true;
+}
+async function run(){
+ const button=$("run");
+ const testimony=$("testimony").value,trace=$("trace").value;
+ button.disabled=true; $("reset").disabled=true; $("fixture").disabled=true;
+ $("testimony").readOnly=true; $("trace").readOnly=true;
+ $("provenance").textContent="RUNNING"; $("status").textContent="Reconciling…"; $("status").className="";
+ $("findings").replaceChildren(); $("raw").hidden=true;
+ try{
+  const response=await fetch("/api/reconcile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({testimony,trace})});
+  const diff=await response.json();
+  if(!response.ok)throw new Error(diff.error || response.statusText);
+  render(diff,"LIVE RECONCILIATION · SERVER RESPONSE");
+ }catch(e){
+  $("provenance").textContent="REQUEST FAILED"; $("status").textContent=String(e.message || e); $("status").className="contradicted";
+ }finally{
+  button.disabled=false; $("reset").disabled=false; $("fixture").disabled=false;
+  $("testimony").readOnly=false; $("trace").readOnly=false;
+ }
+}
+$("fixture").addEventListener("change",load);
+$("reset").addEventListener("click",load);
+$("run").addEventListener("click",run);
+$("testimony").addEventListener("input",stale);
+$("trace").addEventListener("input",stale);
+load();
+</script>
+</body>
 </html>

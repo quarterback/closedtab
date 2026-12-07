@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
+import { gitTrace } from "./gitTrace.js";
 import { runCreditCommand } from "./creditCli.js";
 import { reconcileText } from "./index.js";
 import { runNew } from "./newCommand.js";
@@ -62,14 +63,32 @@ Usage:
   closedtab check <file.md>
       Score a record on whether it surfaced the things that matter.
 
-  closedtab reconcile --testimony <file.md> --trace <file.jsonl|file.json> [--out <diff.json>]
-      Line a record up against a machine trace of what the agent actually did.
+  closedtab trace git --base <commit> [--head <commit>]
+      Emit JSON evidence of net file changes between two commits (HEAD by default).
+
+  closedtab reconcile --testimony <file.md> --trace <file.jsonl|file.json> [--out <diff.json>] [--fail-on-findings]
+      Compare a record with trace evidence. With --fail-on-findings, exit 1 for review findings.
 
   closedtab credit help
       A credit record you keep for each AI product: scores by task, grants, passport,
       guard checks, disputes, and a printable credit report.
 
   -h, --help    Show this help.`;
+
+function traceCommand(args: Args): number {
+  if (args._[0] !== "git" || typeof args.base !== "string" ||
+      (args.head !== undefined && typeof args.head !== "string")) {
+    console.error("Usage: closedtab trace git --base <commit> [--head <commit>]");
+    return 2;
+  }
+  try {
+    console.log(JSON.stringify(gitTrace(args.base, typeof args.head === "string" ? args.head : "HEAD"), null, 2));
+    return 0;
+  } catch (e) {
+    console.error("closedtab trace: " + (e as Error).message);
+    return 2;
+  }
+}
 
 function reconcileCommand(args: Args): number {
   const testimonyPath = args.testimony;
@@ -110,6 +129,10 @@ function reconcileCommand(args: Args): number {
   } else {
     console.log(json);
   }
+  if (args["fail-on-findings"] === true &&
+      (diff.status !== "aligned" || diff.contradicted_claims.length ||
+       diff.unsupported_claims.length || diff.omitted_actions.length ||
+       diff.evidence_gaps.length || diff.review.needs_human_review)) return 1;
   return 0;
 }
 
@@ -152,6 +175,8 @@ async function main(): Promise<number> {
   }
 
   switch (command) {
+    case "trace":
+      return traceCommand(args);
     case "new": {
       const title = typeof args.title === "string" ? args.title : args._[0];
       await runNew({

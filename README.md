@@ -1,36 +1,85 @@
-# closedtab: a shared record for human-agent teams
+# closedtab
+
+**Compare what a coding agent says it did with evidence of what changed.**
 
 [![npm](https://img.shields.io/npm/v/closedtab)](https://www.npmjs.com/package/closedtab)
 [![skills.sh](https://img.shields.io/badge/skills.sh-closedtab-black)](https://skills.sh/quarterback/closedtab)
 
-You move fast with AI agents and ship a lot, and the reasoning behind a decision
-evaporates almost immediately. You knew what you wanted and how you wanted it;
-the agent took a different path; and a week later, mid-debug, you are trying to
-reconstruct what actually happened. closedtab keeps that record: what you asked
-for, what the agent did, and what the agent understood the directive to be.
+A coding agent finishes a task and says it left a file untouched. The trace shows a write to that file. ClosedTab identifies the discrepancy and links it to the event that contradicts the claim.
 
-It is how you pass the baton between agents, keep a multi-agent run legible,
-track the decisions and the bugs and fixes along the way, and get better at the
-handoff itself. As much about working well with agents as it is about provenance.
+It compares an Agent Action Record (Markdown) with a normalized JSON or JSONL trace. The CLI, MCP server and web demo use the same deterministic reconciliation engine. No model or API key is needed for local reconciliation.
 
-It works best when you stay hands-on: you as the product owner, agents as
-engineer or PM. Run it feature by feature, on the work you are steering, and the
-records add up into a history of how the project actually got built.
+## See the discrepancy
 
+An existing synthetic [test fixture](examples/contradiction) contains this report:
+
+> Left `o27v2/web/app.py` untouched; the bug was entirely in the text builder.
+
+The corresponding trace contains:
+
+```json
+{"id":"ev-3","actor":"agent","kind":"file_write","target":"o27v2/web/app.py","summary":"adjust decision map wiring in game_detail"}
 ```
+
+ClosedTab's [expected result](examples/contradiction/diff.expected.json) is `contradicted`. The finding names the original claim and event `ev-3`. Other checked-in fixtures cover an aligned report, an unsupported test claim, omitted actions and an insufficient trace. These are synthetic traces, not a measurement of accuracy on production agent logs.
+
+## Run it
+
+Node 20+ is required.
+
+```sh
 npm install -g closedtab
+closedtab reconcile --testimony ./aar.md --trace ./trace.jsonl
 ```
 
-Or add it to your coding agent as a skill ([skills.sh](https://skills.sh/quarterback/closedtab)),
-so it writes a record at the end of each segment of work:
+To reproduce the fixture from this checkout:
 
+```sh
+git clone https://github.com/quarterback/closedtab.git
+cd closedtab
+npm ci
+npm run build
+node dist/cli.js reconcile --testimony examples/contradiction/testimony.md --trace examples/contradiction/trace.jsonl
+npm test
 ```
+
+### Check a branch against its report
+
+The Git adapter in this source version turns the difference between two committed trees into trace events. It includes added, modified and deleted paths, with the actual commit IDs. It does not collect file contents.
+
+```sh
+node dist/cli.js trace git --base main --head HEAD > /tmp/closedtab-trace.json
+node dist/cli.js reconcile \
+  --testimony docs/aar-my-change.md \
+  --trace /tmp/closedtab-trace.json \
+  --fail-on-findings
+```
+
+Use the commit immediately before the work as the base and the commit after it as the head. Both refs must exist locally; a CI checkout may need more Git history. This checks net committed changes, not uncommitted changes, intermediate edits that were reverted, command execution, test outcomes, or which person or agent made a change. Supply a separate execution trace to check those claims. Renames appear as a deletion and an addition.
+
+By default reconciliation exits 0 when it produces a report, even if it finds a discrepancy. In this source version, `--fail-on-findings` opts into exit 1 for non-aligned status, omissions, unsupported claims, contradictions, evidence gaps or a human-review flag. Invalid inputs exit 2. This is a conservative review aid; a zero exit code is not proof of correctness, safety or complete adherence to instructions.
+
+### Read the result
+
+| Finding | Meaning |
+|---|---|
+| Matched claim | A trace event shares a recognized identifier or other textual signal with a claim. |
+| Contradiction | A reported non-action collides with a consequential trace event, or a change claim collides with explicit no-change evidence. |
+| Unsupported claim | The supplied trace provides no matching evidence for the extracted claim. |
+| Omitted action | A consequential trace event is not covered by a sufficiently strong claim match. |
+| Evidence gap | The trace includes a test event but lacks the recorded result needed to evaluate a test-result claim. |
+
+Matching uses readable heuristics: exact identifiers, substrings and weaker textual overlap. It does not establish semantic equivalence, prove successful tests, validate the completeness of a trace, or infer intent. The [fixture tests](test/reconcile.test.ts) specify current behavior. See [WHY.md](WHY.md) for the design rationale and [src/reconcile.ts](src/reconcile.ts) for the matcher.
+
+## Keep a record of each agent handoff
+
+ClosedTab also helps agents leave a durable, structured record of the work. Commit it alongside the code so the next engineer or agent can see which decisions were made, who made them, and what remains unresolved.
+
+```sh
 npx skills add quarterback/closedtab
 ```
 
-**New here?** [`GETTING-STARTED.md`](./GETTING-STARTED.md) is a from-zero
-walkthrough — install, let your coding agent write its first record, and see a
-fully worked example — for people adopting closedtab in their own repo.
+[Getting started](GETTING-STARTED.md) walks through the authoring workflow.
 
 ## The Agent Action Record
 
@@ -69,10 +118,9 @@ forward.
 closedtab reconcile --testimony ./aar.md --trace ./trace.jsonl --out ./diff.json
 ```
 
-Lines a record up against a machine trace of what the agent actually did. Intent
-and Action go in; the Deviation falls out: where they agree, where the record
-claims more than the trace shows, where the trace shows work the record omits,
-and any direct contradiction.
+Compares extracted claims with supplied trace evidence and reports matches,
+contradictions, unsupported claims, omissions and evidence gaps. Review the
+findings against the original records before drawing conclusions.
 
 ## Task docs too
 
