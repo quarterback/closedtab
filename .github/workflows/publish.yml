@@ -1,16 +1,20 @@
 name: Publish to npm
 
 # npm Trusted Publishing (OIDC), with tests before release.
-# The workflow-change push trigger publishes the already-bumped 0.6.0 release.
-# Future releases may continue to use GitHub Releases or manual dispatch.
+# Package-version changes on main trigger the release; manual and release
+# events remain available. PRs verify without publishing.
 on:
   pull_request:
     paths:
       - .github/workflows/publish.yml
+      - package.json
+      - package-lock.json
   push:
     branches: [main]
     paths:
       - .github/workflows/publish.yml
+      - package.json
+      - package-lock.json
   release:
     types: [published]
   workflow_dispatch:
@@ -65,3 +69,11 @@ jobs:
       - name: Publish with npm Trusted Publishing and provenance
         if: steps.version.outputs.already_published == 'false'
         run: npm publish --provenance --access public
+      - name: Verify the exact published version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          actual=$(npm view "closedtab@$version" version)
+          test "$actual" = "$version"
+          echo "Verified closedtab@$actual on npm."
