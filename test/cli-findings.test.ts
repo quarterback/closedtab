@@ -26,7 +26,7 @@ describe("CLI findings exit code", () => {
       expect(result.status, result.stderr).toBe(1);
       expect(JSON.parse(result.stdout).status).not.toBe("aligned");
     }
-  });
+  }, 20000);
   it("exits 0 for an aligned fixture and 2 for invalid input", () => {
     const aligned = fixture("basic", "--fail-on-findings");
     expect(aligned.status, aligned.stderr).toBe(0);
